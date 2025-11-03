@@ -1,0 +1,274 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>SoundCloud BPM Playlist Builder</title>
+    <style>
+      body {
+        font-family: system-ui, -apple-system, Segoe UI, Roboto, Helvetica,
+          Arial, sans-serif;
+        margin: 2rem;
+      }
+      header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        margin-bottom: 1rem;
+      }
+      .card {
+        border: 1px solid #ddd;
+        border-radius: 8px;
+        padding: 1rem;
+        margin-bottom: 1rem;
+      }
+      .row {
+        display: flex;
+        gap: 1rem;
+        flex-wrap: wrap;
+        align-items: end;
+      }
+      label {
+        display: block;
+        font-weight: 600;
+        margin-bottom: 0.25rem;
+      }
+      input[type="number"],
+      input[type="text"],
+      input[type="search"] {
+        padding: 0.5rem;
+        font-size: 1rem;
+        width: 12rem;
+      }
+      input[type="text"].wide {
+        width: 24rem;
+      }
+      button {
+        padding: 0.5rem 0.75rem;
+        font-size: 1rem;
+        cursor: pointer;
+      }
+      ul {
+        list-style: none;
+        padding-left: 0;
+      }
+      li {
+        padding: 0.5rem 0;
+        border-bottom: 1px solid #eee;
+        display: flex;
+        align-items: center;
+        gap: 0.75rem;
+      }
+      .muted {
+        color: #666;
+      }
+      .right {
+        margin-left: auto;
+      }
+      .tracks {
+        max-height: 50vh;
+        overflow: auto;
+      }
+      .tag {
+        background: #f2f2f2;
+        padding: 0.1rem 0.35rem;
+        border-radius: 4px;
+        font-size: 0.8rem;
+      }
+      .success {
+        color: #0a7a28;
+      }
+      .error {
+        color: #b00020;
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <h1>SoundCloud BPM Playlist Builder</h1>
+      <div id="auth"></div>
+    </header>
+
+    <div id="content" class="card">
+      <p>Loading…</p>
+    </div>
+
+    <script>
+      async function fetchJSON(url, opts) {
+        const res = await fetch(url, opts);
+        if (!res.ok) throw new Error(await res.text());
+        return res.json();
+      }
+
+      function h(tag, attrs = {}, children = []) {
+        const el = document.createElement(tag);
+        Object.entries(attrs).forEach(([k, v]) => {
+          if (k === "class") el.className = v;
+          else if (k.startsWith("on") && typeof v === "function")
+            el.addEventListener(k.slice(2), v);
+          else el.setAttribute(k, v);
+        });
+        (Array.isArray(children) ? children : [children]).forEach((c) => {
+          if (typeof c === "string") el.appendChild(document.createTextNode(c));
+          else if (c) el.appendChild(c);
+        });
+        return el;
+      }
+
+      async function render() {
+        const authEl = document.getElementById("auth");
+        const content = document.getElementById("content");
+        authEl.innerHTML = "";
+        content.innerHTML = "";
+
+        // Check auth
+        let me;
+        try {
+          me = await fetchJSON("/api/me");
+        } catch (e) {
+          authEl.appendChild(
+            h("a", { href: "/login" }, "Connect with SoundCloud")
+          );
+          content.appendChild(
+            h("p", {}, "Sign in to search by BPM and make playlists.")
+          );
+          return;
+        }
+
+        const logoutBtn = h(
+          "button",
+          {
+            onclick: async () => {
+              await fetch("/logout", { method: "POST" });
+              location.reload();
+            },
+          },
+          "Sign out"
+        );
+        authEl.appendChild(h("span", {}, `Signed in as ${me.username}`));
+        authEl.appendChild(h("span", { class: "right" }));
+        authEl.appendChild(logoutBtn);
+
+        // Search UI
+        const bpmFrom = h("input", {
+          type: "number",
+          placeholder: "e.g. 120",
+          value: "120",
+          min: "0",
+        });
+        const bpmTo = h("input", {
+          type: "number",
+          placeholder: "e.g. 125",
+          value: "125",
+          min: "0",
+        });
+        const q = h("input", {
+          type: "search",
+          placeholder: "Optional keyword (e.g. genre, title)",
+          class: "wide",
+        });
+        const searchBtn = h("button", {}, "Search");
+        const results = h("div", { class: "tracks" });
+        const status = h("div");
+        const selected = new Set();
+
+        searchBtn.addEventListener("click", async () => {
+          results.innerHTML = "";
+          status.textContent = "Searching…";
+          try {
+            const params = new URLSearchParams();
+            if (bpmFrom.value) params.set("bpmFrom", bpmFrom.value);
+            if (bpmTo.value) params.set("bpmTo", bpmTo.value);
+            if (q.value) params.set("q", q.value);
+            const data = await fetchJSON("/api/search?" + params.toString());
+            const collection = data.collection || data;
+            status.textContent = `Found ${collection.length} tracks`;
+
+            const list = h("ul");
+            collection.forEach((t) => {
+              const id = t.id;
+              const cb = h("input", { type: "checkbox" });
+              cb.addEventListener("change", () => {
+                if (cb.checked) selected.add(id);
+                else selected.delete(id);
+              });
+              const title = h("span", {}, t.title || "Untitled");
+              const artist = h(
+                "span",
+                { class: "muted" },
+                "by " + (t.user?.username || "Unknown")
+              );
+              const bpm = t.bpm
+                ? h("span", { class: "tag" }, `${t.bpm} bpm`)
+                : null;
+              const link = t.permalink_url
+                ? h(
+                    "a",
+                    {
+                      href: t.permalink_url,
+                      target: "_blank",
+                      rel: "noopener noreferrer",
+                      class: "right",
+                    },
+                    "Open"
+                  )
+                : h("span");
+              list.appendChild(h("li", {}, [cb, title, artist, bpm, link]));
+            });
+            results.appendChild(list);
+          } catch (e) {
+            status.innerHTML = '<span class="error">Search failed</span>';
+          }
+        });
+
+        const searchCard = h("div", { class: "card" }, [
+          h("div", { class: "row" }, [
+            h("div", {}, [h("label", {}, "BPM from"), bpmFrom]),
+            h("div", {}, [h("label", {}, "BPM to"), bpmTo]),
+            h("div", {}, [h("label", {}, "Keyword"), q]),
+            h("div", {}, [h("label", { class: "muted" }, " "), searchBtn]),
+          ]),
+          status,
+          results,
+        ]);
+
+        // Create playlist UI
+        const title = h("input", {
+          type: "text",
+          placeholder: "New playlist title",
+          class: "wide",
+        });
+        const createBtn = h("button", {}, "Create Playlist");
+        const createStatus = h("div");
+        createBtn.addEventListener("click", async () => {
+          createStatus.textContent = "Creating…";
+          try {
+            const body = { title: title.value, trackIds: Array.from(selected) };
+            const resp = await fetchJSON("/api/playlists", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify(body),
+            });
+            const url = resp.permalink_url || "#";
+            createStatus.innerHTML = `<span class="success">Created!</span> <a href="${url}" target="_blank" rel="noopener noreferrer">Open playlist</a>`;
+          } catch (e) {
+            createStatus.innerHTML = '<span class="error">Create failed</span>';
+          }
+        });
+
+        const createCard = h("div", { class: "card" }, [
+          h("div", { class: "row" }, [
+            h("div", {}, [h("label", {}, "Playlist title"), title]),
+            h("div", {}, [h("label", { class: "muted" }, " "), createBtn]),
+          ]),
+          createStatus,
+        ]);
+
+        content.appendChild(searchCard);
+        content.appendChild(createCard);
+      }
+
+      render();
+    </script>
+  </body>
+</html>
